@@ -53,8 +53,6 @@ Baseflow separation was not performed for Event 182, so direct-runoff volume was
 
 ## Reproducibility
 
-## Reproducibility
-
 This project uses a folder-based workflow with paths relative to the project root. The scripts should be run from the RStudio project containing `index.qmd`, `data/`, `outputs/`, and `R/`.
 
 The analysis scripts are organized in the following order:
