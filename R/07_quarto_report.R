@@ -1,3 +1,16 @@
+# ============================================================
+# 07_quarto_report.R
+# Purpose: Load processed outputs used by index.qmd and construct
+#          the formatted metrics table for the Quarto report.
+# Inputs:  outputs/report_metrics.csv
+#          outputs/network_pulse_frame.csv
+#          data/analysis_window.csv
+#          data/event_with_effective_precipitation.csv
+#          data/HI_synthetic_streams_final.gpkg
+#          data/Gage_Outlet.gpkg
+# Outputs: Objects used by index.qmd, including metrics_report.
+# ============================================================
+
 library(readr)
 library(dplyr)
 library(lubridate)
@@ -25,10 +38,9 @@ event_effective_q <- read_csv(
 )
 
 reach_pulse_q <- read_csv(
-  "outputs/reach_pulse_table.csv",
+  "outputs/network_pulse_frame.csv",
   col_types = cols(
-    time = col_datetime(),
-    source_time = col_datetime()
+    time = col_datetime()
   ),
   show_col_types = FALSE
 )
