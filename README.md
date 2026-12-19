@@ -44,7 +44,6 @@ Baseflow separation was not performed for Event 182, so direct-runoff volume was
 - `R/` — R scripts
 - `data/` — processed event and network data
 - `outputs/` — metrics tables and animation
-- `figures/` — supporting figures
 
 ## Data sources
 
@@ -54,7 +53,26 @@ Baseflow separation was not performed for Event 182, so direct-runoff volume was
 
 ## Reproducibility
 
-The report was created in RStudio using Quarto. The report source uses relative project paths and can be rendered locally with:
+## Reproducibility
+
+This project uses a folder-based workflow with paths relative to the project root. The scripts should be run from the RStudio project containing `index.qmd`, `data/`, `outputs/`, and `R/`.
+
+The analysis scripts are organized in the following order:
+
+1. `R/00_setup.R` — loads packages, imports source data, and creates cleaned precipitation and discharge objects.
+2. `R/01_select_storm.R` — validates the selected Event 182.
+3. `R/02_prepare_event.R` — creates the 86-hour analysis window and hourly discharge data.
+4. `R/04_effective_precipitation.R` — calculates effective precipitation using the runoff coefficient of 0.10.
+5. `R/05_route_network.R` — validates the network and calculates length-based travel times and routed pulses.
+6. `R/06_create_animation.R` — creates the exact-hour animation components and final synchronized GIF.
+7. `R/07_summary_metrics.R` — validates the saved report metrics.
+8. `R/07_quarto_report.R` — loads processed outputs for the Quarto report.
+
+The primary processed data products are stored in `data/`. Report metrics, the compact network pulse frame, and the final animation are stored in `outputs/`.
+
+The full `outputs/reach_pulse_table.csv` is a large local intermediate routing table and is not included in the GitHub web repository. The report uses the smaller `outputs/network_pulse_frame.csv` for its static network map. The final animation is already embedded in `index.html`.
+
+To reproduce the web report:
 
 ```r
 quarto::quarto_render("index.qmd")
