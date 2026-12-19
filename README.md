@@ -2,6 +2,15 @@
 
 This project evaluates the response of the East Yosemite Study Watershed in California to a selected storm event using observed precipitation, observed discharge, a synthetic stream network, calculated effective precipitation, and length-based pulse routing.
 
+## Archived release
+
+The finalized version of this project is archived on Zenodo:
+
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25419131.svg)](https://doi.org/10.5281/zenodo.25419131)
+
+- Zenodo record: https://zenodo.org/records/25419131
+- Version: v1.0.0
+
 ## Study event
 
 - Storm period: 2021-10-24 12:00 UTC to 2021-10-25 14:00 UTC
