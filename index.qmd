@@ -1,0 +1,394 @@
+---
+title: "Storm Pulse Through the East Yosemite Study Watershed"
+subtitle: "Happy Isles Bridge Gage — USGS 11264500"
+author: "Spencer Schmitt"
+format:
+  html:
+    toc: true
+    number-sections: true
+    embed-resources: true
+    df-print: paged
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+<style>
+table {
+  font-size: 0.9em;
+}
+
+th {
+  text-align: left;
+}
+
+td {
+  vertical-align: top;
+}
+</style>
+
+```{r setup}
+library(knitr)
+library(ggplot2)
+
+source("R/07_quarto_report.R")
+```
+
+## Project overview
+
+This project evaluates the response of the unofficially-named East Yosemite Study Watershed in California to a selected large storm event. The analysis combines observed precipitation from the Ostrander Lake station, observed discharge from the Happy Isles Bridge USGS gage, a synthetic stream network, calculated effective precipitation, and a length-based routing model.
+
+The report distinguishes observed precipitation, observed discharge, calculated effective precipitation, modeled pulse arrival, and assumed effective travel time.
+
+## Study basin and gage
+
+The study basin is a single watershed delineated by the Happy Isles Bridge discharge gage. The official gage identifier is USGS-11264500, “Merced R at Happy Isles Bridge NR Yosemite CA.” The basin is referred to as the East Yosemite Study Watershed because it combines several contributing drainage areas and does not have one official watershed name.
+
+The Happy Isles Gage is located at the downstream end of reach 2540, which was used as the outlet reach for the network analysis.
+
+## Storm selection
+
+Storm events were identified using a 12-hour dry-period separation rule. A storm could last up to 48 hours. Event 182 was selected for detailed analysis because it was the largest precipitation event in the event catalogue without missing data.
+
+The selected storm began at 2021-10-24 12:00 UTC and ended at 2021-10-25 14:00 UTC. Its duration was 26 hours. All times in this report are UTC.
+
+## Data preparation
+
+Precipitation was obtained from the Ostrander Lake station [OSTC1] and is reported in inches at hourly intervals. Discharge was obtained from USGS station 11264500 and is reported in cubic feet per second at 15-minute intervals. Discharge was converted to cubic meters per second for the analysis.
+
+The analysis window includes the 12 hours before the storm, the storm period, and 48 hours after rainfall ended. This produced 86 complete hourly timestamps. Hourly discharge was calculated as the mean of the available 15-minute observations. Each hourly interval contained four discharge observations. The selected event contained no missing precipitation values and no missing discharge values.
+
+## Effective precipitation
+
+A basin-wide runoff coefficient of 0.10 was used to calculate effective precipitation:
+
+$$
+P_{\mathrm{eff}} = C P
+$$
+
+where $P_{\mathrm{eff}}$ is effective precipitation, $C = 0.10$ is the assumed runoff coefficient, and $P$ is observed precipitation.
+
+The storm produced 128.778 mm of observed precipitation and 12.8778 mm of calculated effective precipitation. The maximum hourly effective precipitation was 1.27 mm at 2021-10-25 05:00 UTC.
+
+Effective precipitation is calculated from observed precipitation and the assumed runoff coefficient. It was not measured independently at a second precipitation station.
+
+Below is a plot displaying observed hourly precipitation from the Ostrander Lake station during the complete 86 hour study period.
+
+```{r}
+maximum_precipitation_q <- analysis_window_q %>%
+  slice_max(precip_mm, n = 1, with_ties = FALSE)
+
+ggplot(analysis_window_q, aes(x = time, y = precip_mm)) +
+  geom_col(
+    fill = "#4682B4",
+    width = 3600 * 0.9
+  ) +
+  geom_point(
+    data = maximum_precipitation_q,
+    color = "black",
+    size = 2.5
+  ) +
+  annotate(
+    "label",
+    x = maximum_precipitation_q$time,
+    y = maximum_precipitation_q$precip_mm * 1.08,
+    label = paste0(
+      "Maximum: ",
+      round(maximum_precipitation_q$precip_mm, 1),
+      " mm"
+    )
+  ) +
+  scale_y_continuous(
+    limits = c(0, max(analysis_window_q$precip_mm) * 1.25)
+  ) +
+  scale_x_datetime(
+    limits = range(analysis_window_q$time)
+  ) +
+  labs(
+    title = "Observed Hourly Precipitation",
+    x = "Time (UTC)",
+    y = "Precipitation (mm)"
+  ) +
+  theme_minimal()
+```
+
+## Network structure and Strahler order
+
+The final synthetic network contains 7,970 reaches and is stored in NAD 1983 / UTM Zone 11N (EPSG:26911). Reach identifiers are stored in `reach_id`. The `from_node` field identifies the upstream node of a reach, and `to_node` identifies its downstream node.
+
+The network contains Strahler orders 1 through 8. Reach lengths were calculated in meters from the projected stream geometry and range from 1.0 to 2,403.579 m. The network contains 3,988 headwater reaches and one outlet reach.
+
+Upstream and downstream endpoint elevations were extracted from the filled HI_FILL DEM at the endpoints of each reach. Slope was calculated as:
+
+$$
+\mathrm{slope}_{\mathrm{dec}} =
+\frac{\mathrm{elev}_{\mathrm{up}}-\mathrm{elev}_{\mathrm{down}}}
+{\mathrm{length}_{\mathrm{m}}}
+$$
+
+Slope percent was calculated as:
+
+$$
+\mathrm{slope}_{\mathrm{pct}} =
+100 \times \mathrm{slope}_{\mathrm{dec}}
+$$
+
+The network contained 7,425 positive-slope reaches, 545 reaches with zero slope, and no negative or invalid slopes. Slope-decimal values ranged from 0 to approximately 1.15696.The corresponding slope-percent values ranged from 0% to approximately 115.696%. Zero-slope reaches are retained because some correspond to lakes or locally flat stream segments.
+
+The network was checked for connectivity and directionality. It contained one weakly connected component, no duplicate reach IDs, no invalid edge directions, and no cycles. These checks confirmed that the directed network could be used for downstream routing from the headwaters to reach 2540 at the gage outlet.
+
+Below is a static network map, showcasing the network-wide pulse at the time of peak observed discharge (2021-10-25 15:00 UTC). Network line width represents Strahler stream order. Network color represents modeled effective precipitation at each reach and time. The yellow point identifies the Happy Isles Gage.
+
+```{r static-network-map}
+pulse_frame_time <- ymd_hms(
+  "2021-10-25 15:00:00",
+  tz = "UTC"
+)
+
+pulse_frame_q <- reach_pulse_q %>%
+  filter(time == pulse_frame_time) %>%
+  mutate(
+    pulse_bin = case_when(
+      pulse_value <= 0 ~ "No pulse",
+      pulse_value <= 0.25 ~ "0–0.25 mm",
+      pulse_value <= 0.50 ~ "0.25–0.50 mm",
+      pulse_value <= 0.75 ~ "0.50–0.75 mm",
+      pulse_value <= 1.00 ~ "0.75–1.00 mm",
+      pulse_value > 1.00 ~ ">1.00 mm"
+    ),
+    pulse_bin = factor(
+      pulse_bin,
+      levels = c(
+        "No pulse",
+        "0–0.25 mm",
+        "0.25–0.50 mm",
+        "0.50–0.75 mm",
+        "0.75–1.00 mm",
+        ">1.00 mm"
+      )
+    ),
+    strahler_order_factor = factor(
+      strahler_order,
+      levels = 1:8
+    )
+  )
+
+network_map_q <- streams_q[
+  c("reach_id", "strahler_order")
+] %>%
+  left_join(
+    pulse_frame_q %>%
+      select(
+        reach_id,
+        pulse_bin,
+        strahler_order_factor
+      ),
+    by = "reach_id"
+  )
+
+strahler_widths <- c(
+  "1" = 0.15,
+  "2" = 0.30,
+  "3" = 0.50,
+  "4" = 0.75,
+  "5" = 1.10,
+  "6" = 1.50,
+  "7" = 1.95,
+  "8" = 2.40
+)
+
+pulse_colors <- c(
+  "No pulse" = "#D9D9D9",
+  "0–0.25 mm" = "#6BAED6",
+  "0.25–0.50 mm" = "#4292C6",
+  "0.50–0.75 mm" = "#2171B5",
+  "0.75–1.00 mm" = "#08519C",
+  ">1.00 mm" = "#54278F"
+)
+
+ggplot(network_map_q) +
+  geom_sf(
+    aes(
+      color = pulse_bin,
+      linewidth = strahler_order_factor
+    ),
+    lineend = "round"
+  ) +
+  geom_sf(
+    data = gage_q,
+    aes(shape = "Happy Isles Gage"),
+    size = 3.5,
+    fill = "gold",
+    color = "black",
+    stroke = 1
+  ) +
+  scale_color_manual(
+    values = pulse_colors,
+    name = "Modeled effective\nprecipitation (mm)"
+  ) +
+  scale_linewidth_manual(
+    values = strahler_widths,
+    name = "Strahler\norder"
+  ) +
+  scale_shape_manual(
+    values = c("Happy Isles Gage" = 21),
+    name = "Outlet"
+  ) +
+  labs(
+    title = "Synthetic Network Pulse",
+    subtitle = "2021-10-25 15:00 UTC"
+  ) +
+  theme_void() +
+  theme(
+    plot.background = element_rect(
+      fill = "white",
+      color = NA
+    ),
+    legend.position = "right"
+  )
+```
+
+
+## Length-based pulse routing
+
+Length-based pulse routing was used to estimate the arrival time of calculated effective precipitation throughout the synthetic stream network. The routing model is a timing model, not a hydraulic discharge model.
+
+For each reach, travel time was calculated from its length:
+
+$$
+t_i = \alpha L_i
+$$
+
+where $t_i$ is travel time through reach $i$ in hours, $L_i$ is reach length in meters, and $\alpha$ is the effective travel-time coefficient. The coefficient used in this analysis was:
+
+$$
+\alpha = 0.0002158553 \text{ hr/m}
+$$
+
+This coefficient was calibrated so that the modeled outlet travel time matched the observed 10-hour lag between maximum hourly precipitation at 2021-10-25 05:00 UTC and peak observed discharge at 2021-10-25 15:00 UTC. It is an effective modeling parameter rather than a measured physical water velocity.
+
+At network junctions, cumulative travel time was calculated by adding the travel time of the downstream reach to the longest cumulative travel time among its upstream reaches:
+
+$$
+T_{\mathrm{cumulative},i}
+=
+\max(T_{\mathrm{upstream}})
++
+t_i
+$$
+
+This rule provides a consistent timing estimate for the slowest contributing upstream pathway. The longest modeled cumulative travel time in the network was 10 hours at the outlet reach.
+
+For each displayed hour, the model shifted backward in time to identify the precipitation source time:
+
+$$
+t_{\mathrm{source}}
+=
+t_{\mathrm{display}}
+-
+T_{\mathrm{cumulative}}
+$$
+
+For example, a reach with a cumulative travel time of 6 hours uses the effective-precipitation value from approximately 6 hours earlier. Because reaches have different cumulative travel times, different reaches can display different pulse values at the same time.
+
+Travel times were not rounded to whole hours. Because many reach travel times are fractional, effective precipitation values were estimated using linear interpolation between neighboring hourly observations.
+
+The routed pulse represents calculated effective precipitation arriving at a reach after the modeled time shift. It does not represent measured discharge, water depth, accumulated runoff volume, or flow velocity. It also does not explicitly simulate infiltration, channel storage, attenuation, lake effects, changing hydraulic conditions, or tributary discharge accumulation. Consequently, a downstream reach may temporarily display a lower effective-precipitation value than an upstream reach because the two reaches are sampling different source times.
+
+The routing model therefore shows the modeled timing and spatial propagation of an effective-precipitation signal through the synthetic network. It does not represent measured physical velocity or reach-scale discharge.
+
+## Hydrograph results
+
+The maximum observed hourly precipitation was 12.7 mm at 2021-10-25 05:00 UTC. Observed outlet discharge peaked at 68.10202 m³/s at 2021-10-25 15:00 UTC.
+
+Observed rainfall-to-discharge lag is defined as the time between maximum hourly precipitation and observed peak discharge. For this event, the observed lag was 10 hours.
+
+The total observed discharge volume over the storm interval was approximately 1,275,844 m³. Baseflow separation was not performed for Event 182, so a direct-runoff volume was not calculated for this event. The runoff coefficient used for effective precipitation was 0.10 and was informed by earlier baseflow-separated event analyses.
+
+The hydrograph shown here is observed-only. The network routing model produces modeled effective-precipitation pulse arrivals rather than a modeled discharge hydrograph. Therefore, modeled peak discharge and modeled-versus-observed discharge differences are not reported.
+
+```{r}
+peak_discharge_q <- analysis_window_q %>%
+  slice_max(discharge_m3s, n = 1, with_ties = FALSE)
+
+ggplot(analysis_window_q, aes(x = time, y = discharge_m3s)) +
+  geom_line(color = "#A52A2A", linewidth = 0.8) +
+  geom_point(
+    data = peak_discharge_q,
+    color = "black",
+    size = 2.5
+  ) +
+  annotate(
+    "label",
+    x = peak_discharge_q$time,
+    y = peak_discharge_q$discharge_m3s * 1.05,
+    label = paste0(
+      "Peak: ",
+      round(peak_discharge_q$discharge_m3s, 1),
+      " m³/s"
+    )
+  ) +
+  scale_y_continuous(
+    limits = c(0, max(analysis_window_q$discharge_m3s) * 1.20)
+  ) +
+  scale_x_datetime(
+    limits = range(analysis_window_q$time)
+  ) +
+  labs(
+    title = "Observed Outlet Discharge",
+    x = "Time (UTC)",
+    y = "Discharge (m³/s)"
+  ) +
+  theme_minimal()
+```
+
+## Three-panel animation
+
+The animation synchronizes three hourly views of the event: modeled effective-precipitation pulse arrival through the synthetic network, observed outlet discharge, and observed hourly precipitation.
+
+Network line width represents Strahler stream order. Network color represents modeled effective precipitation at each reach and time. The yellow point identifies the Happy Isles Gage. The moving time marker is shared by the hydrograph and precipitation panels.
+
+The network panel shows modeled pulse arrival based on lagged travel time. It should not be interpreted as measured discharge moving through every reach. The hydrograph and precipitation panels display observed data, while the network panel displays modeled arrival of calculated effective precipitation.
+\
+\
+\
+![Final synchronized storm animation](outputs/storm_pulse_three_panel_animation.gif){width=100%}
+
+## Key metrics
+
+```{r}
+knitr::kable(
+  metrics_report,
+  col.names = c("Section", "Metric", "Value"),
+  caption = "Storm, basin, network, routing, and hydrograph metrics"
+)
+```
+
+## Assumptions and limitations
+
+The runoff coefficient was assumed to be constant across the basin and throughout the storm. A value of 0.10 was selected based on earlier runoff-ratio analyses using baseflow-separated events.
+
+Precipitation was represented using the Ostrander Lake station as the event precipitation input. This assumes that the station adequately represents precipitation timing for the study basin. Spatial variation in precipitation across the watershed was not explicitly modeled.
+
+The routing model uses reach length and an effective travel-time coefficient calibrated to the observed 10-hour rainfall-to-discharge lag. It does not measure physical water velocity, hydraulic travel time, storage, attenuation, infiltration, or reach-scale discharge. Junction routing uses the maximum upstream cumulative travel time, so the model represents timing rather than full hydraulic flow accumulation.
+
+The observed hydrograph includes total measured discharge. Because baseflow separation was not performed for Event 182, direct runoff volume was not estimated for this event. The reported effective precipitation is therefore a calculated modeling input and should not be interpreted as an independently observed runoff depth.
+
+## Data sources and software
+
+Precipitation data came from the OSTC1 Ostrander Lake station through the Iowa Environmental Mesonet California DCP archive.
+
+Discharge data came from the USGS Happy Isles Bridge gage, station 11264500, and were downloaded through the USGS Water Data API.
+
+The synthetic stream network and gage outlet point were prepared in ArcGIS Pro. The final network uses NAD 1983 / UTM Zone 11N, EPSG:26911.
+
+The analysis was completed in RStudio using R packages including `readr`, `dplyr`, `lubridate`, `ggplot2`, `sf`, `igraph`, `gganimate`, `gifski`, `magick`, `patchwork`, and `knitr`. The report was created with Quarto.
+
+## Reproducibility
+
+This report is generated from the Quarto source file `index.qmd`. Written explanations are provided in Markdown, while R code chunks load the project data, calculate report metrics, generate figures, and link the final animation.
+
+All file references use paths relative to the project folder. Rendering `index.qmd` produces the web-facing file `index.html`.
+
+The main processed data products are stored in the `data/` directory, report metrics are stored in `outputs/report_metrics.csv`, and visual products are stored in the `outputs/` directory.
